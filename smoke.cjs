@@ -434,6 +434,16 @@ const STARTER_URL = "app://obsidian.md/starter.html";
   ok(fakeWin._visible===false, "startMinimized: window hidden on load");
   p5.onunload();
 
+  fakeWin._visible = true;
+  const buildMenu = Menu.buildFromTemplate;
+  Menu.buildFromTemplate = () => { throw new Error("tray unsupported"); };
+  const pNoTray = new PluginClass(app, { id:"obsidian-still-running" });
+  pNoTray._data = { startMinimized: true };
+  await pNoTray.onload();
+  ok(fakeWin._visible===true, "startMinimized: window stays visible when the tray icon fails");
+  pNoTray.onunload();
+  Menu.buildFromTemplate = buildMenu;
+
   // ── New note brings the window to front regardless of its current state ──
   const pNoteFront = new PluginClass(app, { id:"obsidian-still-running" });
   await pNoteFront.onload();

@@ -24,11 +24,11 @@ No settings sprawl, no background services beyond an optional local socket for g
 - **Minimize to tray (optional)** - minimize button also hides to tray.
 - **Start minimized** - launch hidden in tray.
 - **Hide dock icon (macOS, optional)** - hide dock icon while hidden.
-- **Tray icon** - left-click toggles show/hide; right-click menu: Show/Hide, New note, Relaunch, Quit completely. Uses Obsidian's own app icon by default.
+- **Tray icon** - left-click toggles show/hide; right-click menu: Show/Hide, New note, Relaunch, Quit completely. Uses Obsidian's own app icon by default on Windows and macOS, and a built-in cube icon on Linux.
 - **New note from the tray** - creates a note (optionally from a template, in a configured folder, with customizable filename `{{date}}`/`{{time}}`) and opens it. Also triggerable over the external toggle socket (see below), so it can be bound to a global keyboard shortcut.
 - **Single-instance focus** - relaunching Obsidian while it's hidden in the tray restores the existing window instead of opening the vault switcher. (Toggle in settings.)
 - **Quit completely / Relaunch** - from the tray icon's right-click menu.
-- **Custom tray icon & tooltip** - `{{vault}}` is replaced with the vault name; tooltip updates live on vault rename.
+- **Custom tray icon & tooltip** - `{{vault}}` in the tooltip is replaced with the vault name.
 - **External toggle (optional)** - expose Show/Hide over a local socket so an OS-level global keyboard shortcut can bring Obsidian back without touching the mouse.  
   See [below](#show--hide-or-create-a-note-with-a-global-keyboard-shortcut).
 - **Native global shortcut (optional)** - register an OS-wide shortcut directly via Electron (`Alt+Shift+O` by default) without external tools.
@@ -36,13 +36,9 @@ No settings sprawl, no background services beyond an optional local socket for g
 
 ## Install
 
-**Community store:** Settings → Community plugins → Browse → search **Still Running** → Install → Enable.
-
-**Manual:** copy `main.js`, `manifest.json`, and `styles.css` into
+**Manual:** there are no published releases and the plugin is not in the community store, so build it first (see [Building](#building)), then copy `main.js`, `manifest.json`, and `styles.css` into
 `<vault>/.obsidian/plugins/obsidian-still-running/`, then enable it under
 Settings → Community plugins.
-
-**BRAT (beta):** add this repo in the BRAT plugin.
 
 ## Usage
 
@@ -85,7 +81,7 @@ Bind either command to a hotkey with something like [Keyboard Maestro](https://w
 
 ### Windows
 
-The plugin listens on a named pipe instead of a Unix socket. From PowerShell:
+The plugin listens on a named pipe instead of a Unix socket. The pipe name ends in a short hash of the vault name, so copy the commands from the plugin settings; `<vault>` below stands for that whole suffix. From PowerShell:
 
 ```powershell
 $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "obsidian-still-running-<vault>", [System.IO.Pipes.PipeDirection]::Out)

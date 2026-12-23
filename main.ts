@@ -322,7 +322,9 @@ export default class BackgroundTrayPlugin extends Plugin {
 			);
 		}
 
-		if (this.settings.startMinimized) {
+		// Don't hide if the wanted tray icon failed to appear - there'd be nothing to click.
+		const trayMissing = this.settings.createTrayIcon && !this.tray;
+		if (this.settings.startMinimized && !trayMissing) {
 			try {
 				this.win?.hide();
 				this.updateDockVisibility(false);
