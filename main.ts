@@ -1075,7 +1075,12 @@ export default class BackgroundTrayPlugin extends Plugin {
 		// the ~107 byte limit (dir + prefix + vault ≈ 100). Without this, a 100-char vault
 		// name would overflow and listen() fails with EINVAL.
 		const sanitizedBase = rawVault.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "vault";
-		const vault = sanitizedBase + "-" + fnv1aHex(rawVault);
+		// Hash the folder path: two vaults may share a folder name.
+		const adapter = this.app.vault.adapter as unknown as
+			| { getBasePath?: () => string }
+			| undefined;
+		const vaultId = adapter?.getBasePath?.() ?? rawVault;
+		const vault = sanitizedBase + "-" + fnv1aHex(vaultId);
 		if (process.platform === "win32") {
 			return `\\\\.\\pipe\\obsidian-still-running-${vault}`;
 		}
@@ -1090,7 +1095,7 @@ export default class BackgroundTrayPlugin extends Plugin {
 		// Final safety: if the full path still exceeds the UDS limit (e.g. very long
 		// XDG_RUNTIME_DIR), fall back to hash-only name.
 		if (full.length > 100) {
-			return path.join(dir, `obsidian-still-running-${fnv1aHex(rawVault)}.sock`);
+			return path.join(dir, `obsidian-still-running-${fnv1aHex(vaultId)}.sock`);
 		}
 		return full;
 	}

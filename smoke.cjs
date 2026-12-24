@@ -513,6 +513,10 @@ const STARTER_URL = "app://obsidian.md/starter.html";
   pNoTray2.onunload();
   Menu.buildFromTemplate = buildMenu;
 
+  // Two vaults with the same folder name get different sockets.
+  const pA = new PluginClass({ ...app, vault: { ...fakeVault, adapter: { getBasePath: () => "/a/TestVault" } } }, { id:"obsidian-still-running" });
+  const pB = new PluginClass({ ...app, vault: { ...fakeVault, adapter: { getBasePath: () => "/b/TestVault" } } }, { id:"obsidian-still-running" });
+  ok(pA.getSocketPath() !== pB.getSocketPath(), "socket path: same vault name in different folders is distinct");
 
   // ── New note brings the window to front regardless of its current state ──
   const pNoteFront = new PluginClass(app, { id:"obsidian-still-running" });

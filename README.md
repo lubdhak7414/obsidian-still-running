@@ -54,6 +54,8 @@ Enable **Enable global shortcut** in Settings → Still Running and set the acce
 
 ### External toggle via socket (advanced, for custom tools)
 
+The socket path is specific to the vault's folder. It changed from earlier versions, which used only the vault name, so if you already bound a hotkey, copy the command from the plugin settings again.
+
 ### Linux
 
 Requires `socat` (most distros package it; `sudo apt install socat` / `sudo pacman -S socat`).
@@ -81,7 +83,7 @@ Bind either command to a hotkey with something like [Keyboard Maestro](https://w
 
 ### Windows
 
-The plugin listens on a named pipe instead of a Unix socket. The pipe name ends in a short hash of the vault name, so copy the commands from the plugin settings; `<vault>` below stands for that whole suffix. From PowerShell:
+The plugin listens on a named pipe instead of a Unix socket. The pipe name ends in a short hash of the vault's folder path, so copy the commands from the plugin settings; `<vault>` below stands for that whole suffix. From PowerShell:
 
 ```powershell
 $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "obsidian-still-running-<vault>", [System.IO.Pipes.PipeDirection]::Out)
