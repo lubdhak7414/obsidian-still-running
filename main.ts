@@ -256,7 +256,9 @@ export default class BackgroundTrayPlugin extends Plugin {
 	private win: ElectronWindow | null = null;
 	private tray: ElectronTray | null = null;
 	private closeHandler: ((e: ElectronEvent) => void) | null = null;
-	private beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null;
+	private beforeUnloadHandler: ((e: BeforeUnloadEvent) => unknown) | null = null;
+	// Obsidian's own window.onbeforeunload (save-on-quit), held while ours is installed.
+	private obsidianBeforeUnload: typeof window.onbeforeunload = null;
 	private secondInstanceHandler: (() => void) | null = null;
 	private windowCreatedHandler:
 		| ((event: ElectronEvent, w: ElectronWindow) => void)
@@ -323,8 +325,7 @@ export default class BackgroundTrayPlugin extends Plugin {
 		}
 
 		// Don't hide if the wanted tray icon failed to appear - there'd be nothing to click.
-		const trayMissing = this.settings.createTrayIcon && !this.tray;
-		if (this.settings.startMinimized && !trayMissing) {
+		if (this.settings.startMinimized && !this.trayMissing()) {
 			try {
 				this.win?.hide();
 				this.updateDockVisibility(false);
@@ -384,13 +385,22 @@ export default class BackgroundTrayPlugin extends Plugin {
 
 	// ── Close interception ① beforeunload (primary, actual mechanism) ───────────────────
 	// Renderer-only event; can synchronously cancel close without remote round-trip.
+	//
+	// Obsidian saves on quit from window.onbeforeunload, which works only once: it removes
+	// itself, shows a "Saving..." overlay and expects the window to go away. It must not run
+	// for a close that becomes a hide, so we take over the property (a listener cannot run
+	// before it) and call Obsidian's handler only when the window is really closing.
+	// At app startup Obsidian assigns its handler after plugins have loaded, replacing ours,
+	// so installBeforeUnload() runs again once the layout is ready and on every close.
 	private registerBeforeUnload() {
 		if (typeof window === "undefined") return;
 		this.removeBeforeUnload(); // duplicate registration guard
-		this.beforeUnloadHandler = (e: BeforeUnloadEvent) => {
+		let running = false;
+		const handler = (e: BeforeUnloadEvent): unknown => {
+			if (running) return; // someone else's wrapper around us, captured by a reinstall
 			if (
-				this.settings.runInBackground &&
-				!this.reallyQuitting &&
+				this.beforeUnloadHandler === handler && // not unloaded
+				this.shouldHideOnClose() &&
 				this.closeEventFired
 			) {
 				// Consume the flag now - a reload's beforeunload arriving shortly after
@@ -409,24 +419,66 @@ export default class BackgroundTrayPlugin extends Plugin {
 				} catch {
 					/* ignore hide failure */
 				}
+				return false;
 			}
+			let result: unknown;
+			running = true;
+			try {
+				result = this.obsidianBeforeUnload?.call(window, e);
+			} finally {
+				running = false;
+			}
+			// Obsidian cancels a real quit while it saves, then closes the window itself.
+			// That second close must not be turned into a hide, however long saving takes.
+			if (e.defaultPrevented) {
+				if (this.reallyQuittingResetTimer) {
+					clearTimeout(this.reallyQuittingResetTimer);
+					this.reallyQuittingResetTimer = null;
+				}
+				this.reallyQuitting = true;
+			}
+			return result;
 		};
-		window.addEventListener("beforeunload", this.beforeUnloadHandler);
+		this.beforeUnloadHandler = handler;
+		this.installBeforeUnload();
+		this.app.workspace?.onLayoutReady?.(() => this.installBeforeUnload());
+	}
+
+	private installBeforeUnload() {
+		const handler = this.beforeUnloadHandler;
+		if (!handler || window.onbeforeunload === handler) return;
+		if (window.onbeforeunload) this.obsidianBeforeUnload = window.onbeforeunload;
+		window.onbeforeunload = handler;
 	}
 
 	private removeBeforeUnload() {
-		if (typeof window !== "undefined" && this.beforeUnloadHandler) {
-			window.removeEventListener(
-				"beforeunload",
-				this.beforeUnloadHandler
-			);
+		if (
+			typeof window !== "undefined" &&
+			this.beforeUnloadHandler &&
+			window.onbeforeunload === this.beforeUnloadHandler
+		) {
+			window.onbeforeunload = this.obsidianBeforeUnload;
 		}
 		this.beforeUnloadHandler = null;
+		this.obsidianBeforeUnload = null;
 		if (this.closeEventResetTimer) {
 			clearTimeout(this.closeEventResetTimer);
 			this.closeEventResetTimer = null;
 		}
 		this.closeEventFired = false;
+	}
+
+	// The tray icon was asked for but is not there, so a hidden window could not be clicked back.
+	private trayMissing(): boolean {
+		return this.settings.createTrayIcon && !this.tray;
+	}
+
+	private shouldHideOnClose(): boolean {
+		return (
+			this.settings.runInBackground &&
+			!this.reallyQuitting &&
+			!this.trayMissing()
+		);
 	}
 
 	// ── Close interception ② window.on("close") (fallback) ─────────────────
@@ -435,7 +487,9 @@ export default class BackgroundTrayPlugin extends Plugin {
 		if (!win) return;
 		this.removeCloseInterception(); // duplicate registration guard
 		this.closeHandler = (e: ElectronEvent) => {
-			if (this.settings.runInBackground && !this.reallyQuitting) {
+			// "close" comes before "beforeunload", so this is in time for it.
+			this.installBeforeUnload();
+			if (this.shouldHideOnClose()) {
 				// Mark that a real window close is in flight so the beforeunload handler
 				// (which also fires on reload/plugin-update, where "close" never fires)
 				// knows this occurrence is a genuine close. Auto-clears as a safety net
@@ -481,7 +535,11 @@ export default class BackgroundTrayPlugin extends Plugin {
 		this.removeMinimizeInterception();
 		if (!this.settings.minimizeToTray) return;
 		this.minimizeHandler = (e: ElectronEvent) => {
-			if (this.settings.minimizeToTray && !this.reallyQuitting) {
+			if (
+				this.settings.minimizeToTray &&
+				!this.reallyQuitting &&
+				!this.trayMissing()
+			) {
 				try {
 					e.preventDefault();
 				} catch {

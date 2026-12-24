@@ -114,6 +114,20 @@ global.window = {
   removeEventListener(ev, fn){ _winListeners[ev]=(_winListeners[ev]||[]).filter(f=>f!==fn); },
   setTimeout: (fn, t) => setTimeout(fn, t),
 };
+// Fake of Obsidian's save-on-quit handler: it works once (removes itself), and with unsaved
+// work cancels the close so it can finish saving. A hide-to-tray must never call it.
+const quitSave = { calls: 0, unsaved: false };
+function obsidianBeforeUnload(e){
+  quitSave.calls++;
+  global.window.onbeforeunload = null;
+  if (quitSave.unsaved) e.preventDefault();
+}
+global.window.onbeforeunload = obsidianBeforeUnload;
+// Listeners first, then the onbeforeunload property: the order the real window uses here.
+function fireBeforeUnload(e){
+  (_winListeners["beforeunload"]||[]).forEach(fn=>fn(e));
+  global.window.onbeforeunload?.(e);
+}
 // Obsidian's own renderer bootstrap defines createFragment as a real global (not a module
 // export) - main.ts relies on that, so the stub environment must provide it the same way.
 global.createFragment = createFragment;
@@ -282,12 +296,54 @@ const STARTER_URL = "app://obsidian.md/starter.html";
   await p6.onload();
   (log.listeners["close"]||[]).forEach(fn=>fn({preventDefault(){}})); // real close → sets closeEventFired
   let bu1Prevented=false;
-  (_winListeners["beforeunload"]||[]).forEach(fn=>fn({preventDefault(){bu1Prevented=true;}}));
+  fireBeforeUnload({preventDefault(){bu1Prevented=true;}});
   ok(bu1Prevented===true, "beforeunload: real close is intercepted (hide to tray)");
   let bu2Prevented=false;
-  (_winListeners["beforeunload"]||[]).forEach(fn=>fn({preventDefault(){bu2Prevented=true;}}));
+  fireBeforeUnload({preventDefault(){bu2Prevented=true;}});
   ok(bu2Prevented===false, "beforeunload: flag consumed - an immediate reload after is NOT hijacked into another hide");
   p6.onunload();
+
+  // ── Obsidian's save-on-quit handler: left alone on a hide, run once on a real quit ──
+  const closeEvent = () => ({ defaultPrevented:false, preventDefault(){ this.defaultPrevented=true; } });
+  const userClose = () => {
+    const c = closeEvent(); (log.listeners["close"]||[]).forEach(fn=>fn(c));
+    const u = closeEvent(); fireBeforeUnload(u);
+    return { hidden: c.defaultPrevented };
+  };
+  window.onbeforeunload = obsidianBeforeUnload;
+  const pQ = new PluginClass(app, { id:"obsidian-still-running" });
+  await pQ.onload();
+  quitSave.calls = 0; quitSave.unsaved = true;
+  userClose();
+  ok(quitSave.calls===0, "save-on-quit: not called when the close becomes a hide");
+  pQ.onunload();
+  ok(window.onbeforeunload===obsidianBeforeUnload, "save-on-quit: handed back to Obsidian on unload");
+  await pQ.onload();
+  userClose();
+  const realSetTimeout = global.setTimeout;
+  const timers = [];
+  global.setTimeout = (fn, t) => { const id = realSetTimeout(fn, t); timers.push({ fn, t, id }); return id; };
+  pQ.quitCompletely();
+  const quitEvent = closeEvent(); fireBeforeUnload(quitEvent);
+  global.setTimeout = realSetTimeout;
+  ok(quitSave.calls===1 && quitEvent.defaultPrevented, "save-on-quit: called once on a real quit, and may delay it");
+  ok(pQ.reallyQuitting===true && pQ.reallyQuittingResetTimer===null, "save-on-quit: a slow save cannot let the follow-up close be hidden");
+  timers.forEach(x=>clearTimeout(x.id));
+  pQ.onunload();
+  quitSave.unsaved = false;
+  window.onbeforeunload = obsidianBeforeUnload;
+
+  // App startup: Obsidian assigns its handler only after plugins have loaded.
+  window.onbeforeunload = null;
+  const pCold = new PluginClass(app, { id:"obsidian-still-running" });
+  await pCold.onload();
+  window.onbeforeunload = obsidianBeforeUnload;
+  quitSave.calls = 0;
+  const coldClose = closeEvent(); (log.listeners["close"]||[]).forEach(fn=>fn(coldClose));
+  const coldUnload = closeEvent(); fireBeforeUnload(coldUnload);
+  ok(quitSave.calls===0 && coldUnload.defaultPrevented, "save-on-quit: handler assigned after plugin load is still not called on a hide");
+  pCold.onunload();
+  ok(window.onbeforeunload===obsidianBeforeUnload, "save-on-quit: late handler handed back on unload");
 
   // quitCompletely: bypass reallyQuitting then quit
   const p2 = new PluginClass(app, {id:"obsidian-still-running"}); await p2.onload();
@@ -442,7 +498,21 @@ const STARTER_URL = "app://obsidian.md/starter.html";
   await pNoTray.onload();
   ok(fakeWin._visible===true, "startMinimized: window stays visible when the tray icon fails");
   pNoTray.onunload();
+
+  // Tray wanted but missing: close and minimize must not hide either.
+  window.onbeforeunload = obsidianBeforeUnload;
+  const pNoTray2 = new PluginClass(app, { id:"obsidian-still-running" });
+  pNoTray2._data = { minimizeToTray: true };
+  await pNoTray2.onload();
+  quitSave.calls = 0;
+  fakeWin._visible = true;
+  const noTrayClose = userClose();
+  (log.listeners["minimize"]||[]).forEach(fn=>fn({preventDefault(){}}));
+  ok(noTrayClose.hidden===false && fakeWin._visible===true, "tray missing: close and minimize do not hide the window");
+  ok(quitSave.calls===1, "tray missing: the close is a real quit, so Obsidian saves");
+  pNoTray2.onunload();
   Menu.buildFromTemplate = buildMenu;
+
 
   // ── New note brings the window to front regardless of its current state ──
   const pNoteFront = new PluginClass(app, { id:"obsidian-still-running" });
